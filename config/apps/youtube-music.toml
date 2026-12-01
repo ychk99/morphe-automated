@@ -1,6 +1,7 @@
 name = "YouTube Music"
 package = "com.google.android.apps.youtube.music"
-sources = ["morphe"]
+# Morphe's bundle plus "Remember audio/video mode" (see [sources.morphe-plus] in sources.toml).
+sources = ["morphe-plus"]
 
 [download]
 apkmirror = "google-inc/youtube-music"

@@ -14,6 +14,7 @@ describe("shipped config", () => {
       "hushfeed",
       "kveld",
       "morphe",
+      "morphe-plus",
       "piko-newx",
       "riky",
     ]);
@@ -24,6 +25,8 @@ describe("shipped config", () => {
     expect(sources["hoo-dles"]?.repo).toBe("hoo-dles/morphe-patches");
     expect(sources.kveld?.repo).toBe("kveld9/kveld-morphe-patches");
     expect(sources.morphe?.cooldown_hours).toBe(6);
+    expect(sources["morphe-plus"]?.repo).toBe("ychk99/morphe-patches-plus");
+    expect(sources["morphe-plus"]?.versions).toBe("patches-list");
   });
 
   it("parses every app and references only known sources", async () => {

@@ -7,6 +7,15 @@ repo = "MorpheApp/morphe-patches"
 versions = "patches-list"
 cooldown_hours = 6
 
+# Morphe's own bundle rebuilt with one added patch: "Remember audio/video mode" for YouTube Music.
+# ychk99/morphe-patches-plus rebuilds each stable Morphe release once it has been public for 6 hours
+# (the cooldown of [sources.morphe]) and releases it as v<Morphe version>-plus.<n>, so every other
+# patch follows Morphe as before. Only YouTube Music uses it.
+[sources.morphe-plus]
+repo = "ychk99/morphe-patches-plus"
+versions = "patches-list"
+cooldown_hours = 1
+
 # Hushfeed patches TikTok and ships nearly every day; the cooldown trims same-day hotfixes.
 [sources.hushfeed]
 repo = "SysAdminDoc/HushFeed"

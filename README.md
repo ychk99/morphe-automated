@@ -3,7 +3,8 @@
 Builds Morphe-patched Android apps on GitHub Actions, signs them with your own key, and publishes releases that
 [Obtainium](https://github.com/ImranR98/Obtainium) updates from. A daily job builds an app only when its inputs changed.
 
-Apps: YouTube, YouTube Music, Reddit ([Morphe](https://github.com/MorpheApp/morphe-patches)), X
+Apps: YouTube, Reddit ([Morphe](https://github.com/MorpheApp/morphe-patches)), YouTube Music
+([Morphe plus Remember audio/video mode](https://github.com/ychk99/morphe-patches-plus)), X
 ([piko-newx](https://github.com/crimera/piko-newx)), TikTok
 ([HushFeed](https://github.com/SysAdminDoc/HushFeed)), Gboard
 ([Gboard Patches](https://github.com/jasonwu1994/Gboard-patches)), Komoot
