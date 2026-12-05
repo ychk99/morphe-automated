@@ -52,10 +52,12 @@ manifest fails the check rather than being treated as a new app.
 
 ## Known limits
 
-- Uptodown is a dead fallback: those app pages now return 410. APKMirror is the working fallback, except
-  for apps whose vendor publishes the stock APK on GitHub (Brave): those download straight from the
-  vendor's releases and skip Cloudflare.
-- CI fetches APKMirror through trawl, because GitHub's own IPs are blocked.
+- Stock APKs come from the vendor's GitHub releases when it publishes them there (Brave), then from
+  APKPure (the version list its own app reads; plain APKs only), then from APKMirror. Uptodown is a dead
+  fallback: those app pages now return 410.
+- CI fetches APKMirror through trawl, because GitHub's own IPs are blocked. Since December 2026 its release
+  and variant pages are challenged from the runners even through trawl, so CI can only build a version
+  that APKPure lists.
 
 ## Legal
 

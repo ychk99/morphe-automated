@@ -1,5 +1,6 @@
 import { Effect, FileSystem, Path } from "effect";
 import { APKMIRROR_WEB_OPTIONS, apkMirrorSource } from "../apk/apkmirror.ts";
+import { apkPureSource } from "../apk/apkpure.ts";
 import { githubSource } from "../apk/github.ts";
 import { fetchApk } from "../apk/source.ts";
 import { uptodownSource } from "../apk/uptodown.ts";
@@ -78,8 +79,15 @@ export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options:
   const uptodown = withHeaders(web, { "user-agent": BROWSER_UA });
   yield* Effect.logInfo(`[${app.slug}] fetching ${app.config.package} ${plan.inputs.appVersion}`);
 
+  // APKPure before APKMirror: Cloudflare challenges APKMirror's release and variant pages from
+  // GitHub's runners (since December 2026) and trawl cannot pass it; APKPure's app API answers there.
   const stock = yield* fetchApk(
-    [githubSource(github, web), apkMirrorSource(mirror), uptodownSource(uptodown)],
+    [
+      githubSource(github, web),
+      apkPureSource(web, fs),
+      apkMirrorSource(mirror),
+      uptodownSource(uptodown),
+    ],
     {
       packageName: app.config.package,
       version: plan.inputs.appVersion,

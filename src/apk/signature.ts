@@ -94,6 +94,31 @@ export const signingCertSha256 = (apk: Uint8Array): string => {
   return createHash("sha256").update(certificate).digest("hex");
 };
 
+/** ABIs an APK carries native libraries for (`lib/<abi>/...`); empty for an APK without any. */
+export const nativeAbis = (apk: Uint8Array): ReadonlyArray<string> => {
+  const view = viewOf(apk);
+  const zip = readEndOfCentralDirectory(view);
+  const decoder = new TextDecoder();
+  const abis = new Set<string>();
+
+  let cursor = zip.centralDirectoryOffset;
+  const end = zip.centralDirectoryOffset + zip.centralDirectorySize;
+
+  while (cursor + 46 <= end && u32(view, cursor) === 0x02014b50) {
+    const nameLength = u16(view, cursor + 28);
+    const extraLength = u16(view, cursor + 30);
+    const commentLength = u16(view, cursor + 32);
+    const name = decoder.decode(apk.subarray(cursor + 46, cursor + 46 + nameLength));
+    const abi = /^lib\/([^/]+)\//.exec(name)?.[1];
+
+    if (abi !== undefined) abis.add(abi);
+
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+
+  return [...abis];
+};
+
 /** Contents of `base.apk` inside an APKM/XAPK/APKS bundle. */
 export const extractBaseApk = (bundle: Uint8Array): Uint8Array => {
   const view = viewOf(bundle);
