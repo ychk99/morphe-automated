@@ -2,6 +2,9 @@ name = "YouTube Music"
 package = "com.google.android.apps.youtube.music"
 # Morphe's bundle plus "Remember audio/video mode" (see [sources.morphe-plus] in sources.toml).
 sources = ["morphe-plus"]
+# Newest supported version that CI can download: APKMirror is blocked from GitHub's runners and APKPure
+# offers 9.35.54 only as a 32-bit APK or an XAPK bundle. Remove this line to follow the newest again.
+version = "9.30.53"
 
 [download]
 apkmirror = "google-inc/youtube-music"
