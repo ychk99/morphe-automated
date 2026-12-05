@@ -50,6 +50,9 @@ Publishing rechecks inputs and skips unchanged apps, even in a forced workflow r
 unchanged APK locally without publishing, use `mise run build <app>`. An unreadable latest release
 manifest fails the check rather than being treated as a new app.
 
+Every build verifies the stock APK's signature with apksigner before patching, so a local build needs
+the Android SDK build-tools and `ANDROID_HOME` (GitHub's Ubuntu runners have both).
+
 When no source can supply the newest supported version, the build takes the next older supported one,
 down to the version of the app's latest release and never below it, and names the release after the
 version it built. If that build is already published or nothing can be downloaded, the run publishes

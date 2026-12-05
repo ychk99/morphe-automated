@@ -5,8 +5,6 @@ const u16 = (n: number) => Uint8Array.of(n & 0xff, (n >> 8) & 0xff);
 const u32 = (n: number) =>
   Uint8Array.of(n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff);
 
-const u64 = (n: number) => new Uint8Array(new BigUint64Array([BigInt(n)]).buffer);
-
 export const concat = (...parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let offset = 0;
@@ -98,28 +96,3 @@ export const zip = (
 
   return concat(head, central, end);
 };
-
-const lengthPrefixed = (data: Uint8Array) => concat(u32(data.length), data);
-
-/** A fake APK Signing Block carrying `certificate` as the first signer certificate under `schemeId`. */
-export const signingBlock = (certificate: Uint8Array, schemeId: number): Uint8Array => {
-  const signedData = concat(
-    lengthPrefixed(new Uint8Array(0)),
-    lengthPrefixed(lengthPrefixed(certificate)),
-  );
-
-  const signer = lengthPrefixed(signedData);
-  const signers = lengthPrefixed(signer);
-  const value = lengthPrefixed(signers);
-  const pair = concat(u64(4 + value.length), u32(schemeId), value);
-  const size = pair.length + 24;
-
-  return concat(u64(size), pair, u64(size), new TextEncoder().encode("APK Sig Block 42"));
-};
-
-/** An APK whose signing block sits right before the central directory, like the real thing. */
-export const signedApk = (certificate: Uint8Array, schemeId = 0x7109871a): Uint8Array =>
-  zip(
-    [{ name: "AndroidManifest.xml", data: Uint8Array.of(1, 2, 3) }],
-    signingBlock(certificate, schemeId),
-  );

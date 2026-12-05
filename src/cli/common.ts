@@ -3,6 +3,7 @@ import { Config, Console, Effect, Layer, Option } from "effect";
 import { Flag } from "effect/cli";
 import { APKMIRROR_WEB_OPTIONS } from "../apk/apkmirror.ts";
 import { repoFromRemote } from "../release/obtainium.ts";
+import { Apksigner } from "../services/Apksigner.ts";
 import { CurlWeb } from "../services/Curl.ts";
 import { GitHub } from "../services/GitHub.ts";
 import { Shell } from "../services/Shell.ts";
@@ -69,5 +70,6 @@ export const runtimeLayer = Layer.mergeAll(
   GitHub.layer.pipe(Layer.provide(Web.layer)),
   Web.layer,
   Shell.layer,
+  Apksigner.layer.pipe(Layer.provide(Shell.layer)),
   apkMirrorWeb,
 ).pipe(Layer.provideMerge(BunServices.layer));
