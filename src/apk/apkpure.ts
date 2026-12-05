@@ -1,4 +1,4 @@
-import { Effect, type FileSystem } from "effect";
+import { Effect, Predicate, Result, type FileSystem } from "effect";
 import { ApkNotFound, SourceBlocked, type WebError } from "../domain/errors.ts";
 import { looksLikeZip, type WebClient } from "../services/Web.ts";
 import { nativeAbis } from "./signature.ts";
@@ -167,19 +167,92 @@ const blocked = (message: string) => new SourceBlocked({ source: NAME, message }
 
 const notFound = (message: string) => new ApkNotFound({ source: NAME, message });
 
-const fromWeb = (error: WebError) =>
+/** `context` names the file when a version has several, as in `version code 93554240: `. */
+const fromWeb = (error: WebError, context = "") =>
   error.status === 404
-    ? notFound(`${withoutQueries(error.url)}: not found`)
-    : blocked(withoutQueries(`${error.url}: ${error.message}`));
+    ? notFound(`${context}${withoutQueries(error.url)}: not found`)
+    : blocked(context + withoutQueries(`${error.url}: ${error.message}`));
+
+/**
+ * Version code endings and the architecture they stand for, as Google numbers YouTube Music: 9.30.53
+ * is 93053240 with arm64-v8a libraries, 9.35.54 is 93554230 with armeabi-v7a libraries.
+ */
+const VERSION_CODE_ABIS: ReadonlyArray<readonly [string, string]> = [
+  ["240", "arm64-v8a"],
+  ["230", "armeabi-v7a"],
+];
+
+/** The architecture a version code suggests, if it ends like one in `VERSION_CODE_ABIS`. */
+export const versionCodeAbi = (versionCode: string): string | undefined =>
+  VERSION_CODE_ABIS.find(([ending]) => versionCode.endsWith(ending))?.[1];
+
+/** 0 when the version code suggests `arch`, 1 when it suggests nothing, 2 for another architecture. */
+const hintRank = (file: ApkPureFile, arch: string): number => {
+  const hint = versionCodeAbi(file.versionCode);
+
+  if (hint === undefined) return 1;
+
+  return hint === arch ? 0 : 2;
+};
+
+/**
+ * Plain APK entries in the order to try them: the ones whose version code suggests `arch` first,
+ * other architectures last. Only an order: the libraries in the downloaded file decide.
+ */
+export const plainApksFor = (
+  files: ReadonlyArray<ApkPureFile>,
+  arch: string,
+): ReadonlyArray<ApkPureFile> =>
+  files
+    .filter((file) => file.type === "APK")
+    .toSorted((a, b) => hintRank(a, arch) - hintRank(b, arch));
 
 /**
  * APKPure, through the version list its own app uses. Only plain APKs are taken (XAPK bundles are a
- * different format from APKMirror's), and an APK whose native libraries leave out the wanted
- * architecture is skipped. The caller still checks the signing certificate, as for every source.
+ * different format from APKMirror's). A version can have one per architecture, so each is tried in
+ * turn and one whose native libraries leave out the wanted architecture is skipped. The caller still
+ * checks the signing certificate, as for every source.
  */
 export const apkPureSource = (web: WebClient, fs: FileSystem.FileSystem): ApkSource => {
   const readBytes = (path: string) =>
     fs.readFile(path).pipe(Effect.mapError((error) => blocked(`${path}: ${error.message}`)));
+
+  /** Download one entry and keep it only when its libraries cover the wanted architecture. */
+  const fetchFile = Effect.fn("apkpure.fetchFile")(function* (
+    apk: ApkPureFile,
+    request: ApkRequest,
+    destination: string,
+  ) {
+    const downloaded = yield* web
+      .download(apk.url, destination)
+      .pipe(Effect.mapError((error) => fromWeb(error, `version code ${apk.versionCode}: `)));
+
+    if (!looksLikeZip(downloaded.head)) {
+      return yield* blocked(`version code ${apk.versionCode}: the download was not an APK archive`);
+    }
+
+    const bytes = yield* readBytes(destination);
+
+    const abis = yield* Effect.try({
+      try: () => nativeAbis(bytes),
+      catch: (cause) =>
+        blocked(`version code ${apk.versionCode}: not a readable APK: ${String(cause)}`),
+    });
+
+    if (abis.length > 0 && !abis.includes(request.arch)) {
+      return yield* notFound(
+        `the ${request.version} APK (version code ${apk.versionCode}) has ${abis.join(", ")} libraries, not ${request.arch}`,
+      );
+    }
+
+    return {
+      source: NAME,
+      kind: "apk",
+      path: destination,
+      sha256: downloaded.sha256,
+      size: downloaded.size,
+    } satisfies ApkFile;
+  });
 
   const fetch = Effect.fn("apkpure.fetch")(function* (request: ApkRequest) {
     const listPath = `${request.destination}.apkpure-versions.pb`;
@@ -198,42 +271,33 @@ export const apkPureSource = (web: WebClient, fs: FileSystem.FileSystem): ApkSou
 
     if (matches.length === 0) return yield* notFound(`${request.version} not in the version list`);
 
-    const apk = matches.find((file) => file.type === "APK");
+    const apks = plainApksFor(matches, request.arch);
 
-    if (apk === undefined) {
+    if (apks.length === 0) {
       const types = [...new Set(matches.map((file) => file.type))].join(", ");
 
       return yield* notFound(`${request.version} is offered only as ${types}, not as a plain APK`);
     }
 
     const destination = `${request.destination}.apk`;
+    const failures: Array<SourceBlocked | ApkNotFound> = [];
 
-    const downloaded = yield* web.download(apk.url, destination).pipe(Effect.mapError(fromWeb));
+    for (const apk of apks) {
+      const result = yield* Effect.result(fetchFile(apk, request, destination));
 
-    if (!looksLikeZip(downloaded.head)) {
-      return yield* blocked("the download was not an APK archive");
+      if (Result.isSuccess(result)) return result.success;
+
+      failures.push(result.failure);
     }
 
-    const bytes = yield* readBytes(destination);
+    const message = failures.map((failure) => failure.message).join("; ");
 
-    const abis = yield* Effect.try({
-      try: () => nativeAbis(bytes),
-      catch: (cause) => blocked(`the download is not a readable APK: ${String(cause)}`),
-    });
-
-    if (abis.length > 0 && !abis.includes(request.arch)) {
-      return yield* notFound(
-        `the ${request.version} APK (version code ${apk.versionCode}) has ${abis.join(", ")} libraries, not ${request.arch}`,
-      );
+    // Blocked when some file could not be checked at all; not found when every file was the wrong build.
+    if (failures.some((failure) => Predicate.isTagged(failure, "SourceBlocked"))) {
+      return yield* blocked(message);
     }
 
-    return {
-      source: NAME,
-      kind: "apk",
-      path: destination,
-      sha256: downloaded.sha256,
-      size: downloaded.size,
-    } satisfies ApkFile;
+    return yield* notFound(message);
   });
 
   return { name: NAME, fetch };

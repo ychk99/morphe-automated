@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
 import { WebError } from "../src/domain/errors.ts";
-import { apkPureSource, parseVersionList, wireFields } from "../src/apk/apkpure.ts";
+import {
+  apkPureSource,
+  parseVersionList,
+  plainApksFor,
+  versionCodeAbi,
+  wireFields,
+} from "../src/apk/apkpure.ts";
 import { nativeAbis } from "../src/apk/signature.ts";
 import type { ApkRequest } from "../src/apk/source.ts";
 import type { WebClient } from "../src/services/Web.ts";
@@ -88,8 +94,8 @@ const request: ApkRequest = {
 
 const zipHead = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
 
-/** A fake client and file system: the version list and APK the source "downloads". */
-const setup = (listing: Uint8Array, apk: Uint8Array) => {
+/** A fake client and file system: the version list, and the APK behind each download link. */
+const setupLinks = (listing: Uint8Array, apkAt: (url: string) => Uint8Array) => {
   const downloads: string[] = [];
 
   const web: WebClient = {
@@ -103,12 +109,17 @@ const setup = (listing: Uint8Array, apk: Uint8Array) => {
       }),
   };
 
+  // Every APK lands at the same path, so reading it back gives the file of the latest link.
   const fs = FileSystem.makeNoop({
-    readFile: (path) => Effect.succeed(path.endsWith(".pb") ? listing : apk),
+    readFile: (path) =>
+      Effect.sync(() => (path.endsWith(".pb") ? listing : apkAt(downloads.at(-1) ?? ""))),
   });
 
   return { source: apkPureSource(web, fs), downloads };
 };
+
+/** A fake client and file system: the version list and APK the source "downloads". */
+const setup = (listing: Uint8Array, apk: Uint8Array) => setupLinks(listing, () => apk);
 
 describe("apkpure parsing", () => {
   it("reads every file entry, whatever wraps it", () => {
@@ -231,6 +242,124 @@ describe("apkPureSource", () => {
       const error = yield* Effect.flip(source.fetch(request));
 
       assert.strictEqual(error._tag, "SourceBlocked");
+    }),
+  );
+});
+
+describe("apkPureSource with one APK per architecture", () => {
+  const version = "9.35.54";
+  const arm64 = apkWith(["lib/arm64-v8a/libx.so"]);
+  const arm32 = apkWith(["lib/armeabi-v7a/libx.so"]);
+
+  /** The arm64-v8a build behind the plain APK links of `codes`, the armeabi-v7a build elsewhere. */
+  const arm64At =
+    (...codes: ReadonlyArray<string>) =>
+    (url: string) =>
+      codes.some((code) => url === link("APK", code)) ? arm64 : arm32;
+
+  it("orders plain APKs by the architecture their version code suggests", () => {
+    assert.strictEqual(versionCodeAbi("93554240"), "arm64-v8a");
+    assert.strictEqual(versionCodeAbi("93554230"), "armeabi-v7a");
+    assert.isUndefined(versionCodeAbi("1234"));
+
+    const files = parseVersionList(
+      answer(
+        item(version, "93554230", "APK"),
+        item(version, "93554240", "XAPK"),
+        item(version, "93554201", "APK"),
+        item(version, "93554240", "APK"),
+      ),
+    );
+
+    const codes = (arch: string) => plainApksFor(files, arch).map((file) => file.versionCode);
+
+    assert.deepStrictEqual(codes("arm64-v8a"), ["93554240", "93554201", "93554230"]);
+    assert.deepStrictEqual(codes("armeabi-v7a"), ["93554230", "93554201", "93554240"]);
+  });
+
+  it.effect("downloads the APK whose version code suggests the wanted architecture first", () =>
+    Effect.gen(function* () {
+      const listing = answer(
+        item(version, "93554240", "XAPK"),
+        item(version, "93554230", "APK"),
+        item(version, "93554240", "APK"),
+      );
+
+      const { source, downloads } = setupLinks(listing, arm64At("93554240"));
+      const file = yield* source.fetch({ ...request, version });
+
+      assert.strictEqual(file.path, "/tmp/work/stock.apk");
+      assert.deepStrictEqual(downloads.slice(1), [link("APK", "93554240")]);
+    }),
+  );
+
+  it.effect("tries the next plain APK when the first has other libraries", () =>
+    Effect.gen(function* () {
+      // The version code points at the arm64-v8a build, but the file's libraries decide.
+      const listing = answer(item(version, "93554240", "APK"), item(version, "93554230", "APK"));
+      const { source, downloads } = setupLinks(listing, arm64At("93554230"));
+      const file = yield* source.fetch({ ...request, version });
+
+      assert.strictEqual(file.kind, "apk");
+
+      assert.deepStrictEqual(downloads.slice(1), [
+        link("APK", "93554240"),
+        link("APK", "93554230"),
+      ]);
+    }),
+  );
+
+  it.effect("fails when no plain APK has the wanted libraries, and never takes an XAPK", () =>
+    Effect.gen(function* () {
+      const listing = answer(
+        item(version, "93554240", "XAPK"),
+        item(version, "93554230", "APK"),
+        item(version, "93554201", "APK"),
+      );
+
+      const { source, downloads } = setupLinks(listing, arm64At());
+      const error = yield* Effect.flip(source.fetch({ ...request, version }));
+
+      assert.strictEqual(error._tag, "ApkNotFound");
+      assert.include(error.message, "(version code 93554201) has armeabi-v7a libraries");
+      assert.include(error.message, "(version code 93554230) has armeabi-v7a libraries");
+
+      assert.deepStrictEqual(downloads.slice(1), [
+        link("APK", "93554201"),
+        link("APK", "93554230"),
+      ]);
+    }),
+  );
+
+  it.effect("keeps the signed part of every failed link out of the message", () =>
+    Effect.gen(function* () {
+      const listing = answer(item(version, "93554240", "APK"), item(version, "93554230", "APK"));
+
+      const failing: WebClient = {
+        text: () => Effect.die("unused"),
+        json: () => Effect.die("unused"),
+        download: (url) =>
+          url === link("APK", "93554240")
+            ? Effect.fail(
+                new WebError({ url, message: `Transport error (GET ${url})`, status: undefined }),
+              )
+            : Effect.succeed({ sha256: "aa", size: 1, head: zipHead }),
+      };
+
+      const fs = FileSystem.makeNoop({
+        readFile: (path) => Effect.succeed(path.endsWith(".pb") ? listing : arm32),
+      });
+
+      const error = yield* Effect.flip(apkPureSource(failing, fs).fetch({ ...request, version }));
+
+      assert.strictEqual(error._tag, "SourceBlocked");
+      assert.include(
+        error.message,
+        "version code 93554240: https://download.pureapk.com/b/APK/93554240",
+      );
+      assert.include(error.message, "(version code 93554230) has armeabi-v7a libraries");
+      assert.notInclude(error.message, "signed");
+      assert.notInclude(error.message, "?");
     }),
   );
 });
