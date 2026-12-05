@@ -57,3 +57,51 @@ export const fetchApk = Effect.fn("fetchApk")(function* (
     message: `${request.packageName} ${request.version} unavailable (${failures.join("; ") || "no sources configured"})`,
   });
 });
+
+/** Where `fetchNewestApk` ended. */
+export interface VersionSearch {
+  /** The newest version a source supplied, with its file; undefined when none was downloaded. */
+  readonly found: { readonly version: string; readonly file: ApkFile } | undefined;
+  /** The version the search stopped at without downloading it, because `stopAt` said so. */
+  readonly stoppedAt: string | undefined;
+  /** Why each newer version could not be had: one `fetchApk` message per version, newest first. */
+  readonly unavailable: ReadonlyArray<string>;
+}
+
+/**
+ * Try `versions` in order (newest first) until a source supplies one. A version no source has moves
+ * on to the next; `stopAt` ends the search before a version is downloaded (the build publishes
+ * nothing for it); a verification failure stops everything, as in `fetchApk`.
+ */
+export const fetchNewestApk = Effect.fn("fetchNewestApk")(function* (
+  sources: ReadonlyArray<ApkSource>,
+  request: Omit<ApkRequest, "version">,
+  versions: ReadonlyArray<string>,
+  stopAt: (version: string) => boolean,
+) {
+  const unavailable: string[] = [];
+
+  for (const version of versions) {
+    if (stopAt(version)) {
+      return { found: undefined, stoppedAt: version, unavailable } satisfies VersionSearch;
+    }
+
+    yield* Effect.logInfo(`fetching ${request.packageName} ${version}`);
+    const result = yield* Effect.result(fetchApk(sources, { ...request, version }));
+
+    if (Result.isSuccess(result)) {
+      return {
+        found: { version, file: result.success },
+        stoppedAt: undefined,
+        unavailable,
+      } satisfies VersionSearch;
+    }
+
+    if (Predicate.isTagged(result.failure, "VerificationError")) return yield* result.failure;
+
+    yield* Effect.logWarning(result.failure.message);
+    unavailable.push(result.failure.message);
+  }
+
+  return { found: undefined, stoppedAt: undefined, unavailable } satisfies VersionSearch;
+});

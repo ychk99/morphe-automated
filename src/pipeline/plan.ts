@@ -3,7 +3,7 @@ import { configHash, type LoadedApp, type LoadedConfig } from "../config/load.ts
 import type { FingerprintInputs } from "../domain/manifest.ts";
 import { majorMinor } from "../domain/version.ts";
 import { decide, fingerprint, type Decision } from "../plan/fingerprint.ts";
-import { chooseAppVersion } from "../plan/target.ts";
+import { candidateVersions, chooseAppVersion } from "../plan/target.ts";
 import { previousBuild } from "../release/state.ts";
 import { resolveCli } from "../services/cli.ts";
 import { packageTargets, resolveBundle } from "../services/patch-sources.ts";
@@ -31,11 +31,8 @@ export const planApp = Effect.fn("planApp")(function* (
     packageTargets(bundle, config.sources[bundle.source]!, packageName),
   );
 
-  const appVersion = yield* chooseAppVersion(targets[0], packageName, {
-    pin: app.config.version,
-    allowExperimental: app.config.allow_experimental,
-  });
-
+  const target = { pin: app.config.version, allowExperimental: app.config.allow_experimental };
+  const appVersion = yield* chooseAppVersion(targets[0], packageName, target);
   const cli = yield* resolveCli(context.now);
 
   const inputs: FingerprintInputs = {
@@ -49,7 +46,17 @@ export const planApp = Effect.fn("planApp")(function* (
   };
 
   const previous = yield* previousBuild(context.repo, app.slug);
-  const decision: Decision = decide(previous?.inputs, inputs, context.force);
+  // The newest release's version is the floor, so an installed app is never downgraded.
+  const floor = previous?.inputs.appVersion;
+  const candidates = candidateVersions(targets[0], target, floor);
+
+  const decision: Decision =
+    floor !== undefined && candidates.length === 0
+      ? {
+          build: false,
+          reason: `the newest supported version, ${appVersion}, is older than the published ${floor}`,
+        }
+      : decide(previous?.inputs, inputs, context.force);
 
   const known = targets.filter((t) => t !== undefined);
 
@@ -58,6 +65,10 @@ export const planApp = Effect.fn("planApp")(function* (
     inputs,
     fingerprint: fingerprint(inputs),
     decision,
+    /** Versions the build tries in turn when one cannot be downloaded; `inputs.appVersion` first. */
+    candidates,
+    /** Inputs of the app's newest release, if any. */
+    previous: previous?.inputs,
     bundles,
     cli,
     apkFileType: known.map((t) => t.apkFileType).find((type) => type !== null) ?? null,

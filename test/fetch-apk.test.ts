@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Match } from "effect";
 import { ApkNotFound, SourceBlocked, VerificationError } from "../src/domain/errors.ts";
-import { fetchApk, type ApkFile, type ApkRequest, type ApkSource } from "../src/apk/source.ts";
+import {
+  fetchApk,
+  fetchNewestApk,
+  type ApkFile,
+  type ApkRequest,
+  type ApkSource,
+} from "../src/apk/source.ts";
 
 const request: ApkRequest = {
   packageName: "com.example",
@@ -77,6 +83,84 @@ describe("fetchApk", () => {
     Effect.gen(function* () {
       const error = yield* Effect.flip(fetchApk([], request));
       assert.include(error.message, "no sources configured");
+    }),
+  );
+});
+
+describe("fetchNewestApk", () => {
+  /** A source that has only the versions in `have`, and records every version asked for. */
+  const versioned = (have: ReadonlyArray<string>, asked: string[]): ApkSource => ({
+    name: "a",
+    fetch: (wanted) =>
+      Effect.suspend(() => {
+        asked.push(wanted.version);
+
+        return have.includes(wanted.version)
+          ? Effect.succeed({ ...file, source: "a" })
+          : Effect.fail(new ApkNotFound({ source: "a", message: `no ${wanted.version}` }));
+      }),
+  });
+
+  const never = () => false;
+
+  it.effect("takes the newest version a source has", () =>
+    Effect.gen(function* () {
+      const asked: string[] = [];
+
+      const search = yield* fetchNewestApk(
+        [versioned(["1.5.0", "1.0.0"], asked)],
+        request,
+        ["2.0.0", "1.5.0", "1.0.0"],
+        never,
+      );
+
+      assert.strictEqual(search.found?.version, "1.5.0");
+      assert.strictEqual(search.found?.file.source, "a");
+      assert.isUndefined(search.stoppedAt);
+      assert.deepStrictEqual(search.unavailable, ["com.example 2.0.0 unavailable (a: no 2.0.0)"]);
+      assert.deepStrictEqual(asked, ["2.0.0", "1.5.0"]);
+    }),
+  );
+
+  it.effect("stops before downloading a version whose build is published already", () =>
+    Effect.gen(function* () {
+      const asked: string[] = [];
+
+      const search = yield* fetchNewestApk(
+        [versioned(["1.5.0"], asked)],
+        request,
+        ["2.0.0", "1.5.0"],
+        (version) => version === "1.5.0",
+      );
+
+      assert.isUndefined(search.found);
+      assert.strictEqual(search.stoppedAt, "1.5.0");
+      assert.strictEqual(search.unavailable.length, 1);
+      assert.deepStrictEqual(asked, ["2.0.0"]);
+    }),
+  );
+
+  it.effect("explains every version when none can be downloaded", () =>
+    Effect.gen(function* () {
+      const search = yield* fetchNewestApk([versioned([], [])], request, ["2.0.0", "1.5.0"], never);
+
+      assert.isUndefined(search.found);
+      assert.isUndefined(search.stoppedAt);
+
+      assert.deepStrictEqual(search.unavailable, [
+        "com.example 2.0.0 unavailable (a: no 2.0.0)",
+        "com.example 1.5.0 unavailable (a: no 1.5.0)",
+      ]);
+    }),
+  );
+
+  it.effect("stops at a verification failure instead of trying an older version", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        fetchNewestApk([source("a", "invalid")], request, ["2.0.0", "1.5.0"], never),
+      );
+
+      assert.strictEqual(error._tag, "VerificationError");
     }),
   );
 });

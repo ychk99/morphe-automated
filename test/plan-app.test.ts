@@ -32,25 +32,28 @@ const release = (tag: string, publishedAt: string, assetName: string, hex: strin
   ],
 });
 
-const patchesList = JSON.stringify({
-  version: "1.45.0",
-  patches: [
-    {
-      name: "p",
-      compatiblePackages: [
-        {
-          packageName: "com.google.android.youtube",
-          apkFileType: "APK_REQUIRED",
-          signatures: ["AA"],
-          targets: [
-            { version: "21.38.130", isExperimental: true },
-            { version: "21.16.256", isExperimental: false },
-          ],
-        },
-      ],
-    },
-  ],
-});
+const listWith = (targets: ReadonlyArray<{ version: string; isExperimental: boolean }>) =>
+  JSON.stringify({
+    version: "1.45.0",
+    patches: [
+      {
+        name: "p",
+        compatiblePackages: [
+          {
+            packageName: "com.google.android.youtube",
+            apkFileType: "APK_REQUIRED",
+            signatures: ["AA"],
+            targets,
+          },
+        ],
+      },
+    ],
+  });
+
+const patchesList = listWith([
+  { version: "21.38.130", isExperimental: true },
+  { version: "21.16.256", isExperimental: false },
+]);
 
 const config: LoadedConfig = {
   sources: {
@@ -65,7 +68,7 @@ const youtube = parseApp(
   'name = "YouTube"\npackage = "com.google.android.youtube"\nsources = ["morphe"]\n[download]\n',
 );
 
-const world = (previous: BuildManifest | undefined, patchesTag = "v1.45.0") => {
+const world = (previous: BuildManifest | undefined, patchesTag = "v1.45.0", list = patchesList) => {
   const mine = previous
     ? [
         release(
@@ -106,7 +109,7 @@ const world = (previous: BuildManifest | undefined, patchesTag = "v1.45.0") => {
             ),
           ),
         releaseByTag: () => Effect.die("unused"),
-        rawFile: () => Effect.succeed(patchesList.replace('"1.45.0"', `"${patchesTag.slice(1)}"`)),
+        rawFile: () => Effect.succeed(list.replace('"1.45.0"', `"${patchesTag.slice(1)}"`)),
         assetJson: () =>
           previous === undefined
             ? Effect.die(new Error("no previous build"))
@@ -198,6 +201,87 @@ describe("planApp", () => {
 
       assert.strictEqual(next.decision.build, true);
       assert.strictEqual(next.decision.reason, "patches morphe v1.45.0 -> v1.46.0");
+    }),
+  );
+
+  it.effect(
+    "lists the older supported versions a build may fall back to, down to the published one",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* youtube;
+
+        const first = yield* planApp(app, config, {
+          now: NOW,
+          repo: "alice/forge",
+          force: false,
+        }).pipe(Effect.provide(world(undefined)));
+
+        assert.deepStrictEqual(first.candidates, ["21.16.256"]);
+        assert.isUndefined(first.previous);
+
+        const manifest: BuildManifest = {
+          schema: 1,
+          fingerprint: first.fingerprint,
+          inputs: first.inputs,
+          builtAt: "2026-10-03T00:00:00Z",
+          apk: { name: "youtube-arm64-v8a.apk", sha256: "ff", size: 1 },
+        };
+
+        const list = listWith([
+          { version: "21.38.130", isExperimental: true },
+          { version: "21.30.216", isExperimental: false },
+          { version: "21.16.256", isExperimental: false },
+          { version: "20.26.46", isExperimental: false },
+        ]);
+
+        const next = yield* planApp(app, config, {
+          now: NOW,
+          repo: "alice/forge",
+          force: false,
+        }).pipe(Effect.provide(world(manifest, "v1.45.0", list)));
+
+        assert.strictEqual(next.inputs.appVersion, "21.30.216");
+        assert.deepStrictEqual(next.decision, {
+          build: true,
+          reason: "app 21.16.256 -> 21.30.216",
+        });
+        assert.deepStrictEqual(next.candidates, ["21.30.216", "21.16.256"]);
+        assert.deepStrictEqual(next.previous, first.inputs);
+      }),
+  );
+
+  it.effect("plans no build when every supported version is older than the published one", () =>
+    Effect.gen(function* () {
+      const app = yield* youtube;
+
+      const first = yield* planApp(app, config, {
+        now: NOW,
+        repo: "alice/forge",
+        force: false,
+      }).pipe(Effect.provide(world(undefined)));
+
+      const manifest: BuildManifest = {
+        schema: 1,
+        fingerprint: first.fingerprint,
+        inputs: { ...first.inputs, appVersion: "21.20.100" },
+        builtAt: "2026-10-03T00:00:00Z",
+        apk: { name: "youtube-arm64-v8a.apk", sha256: "ff", size: 1 },
+      };
+
+      for (const force of [false, true]) {
+        const plan = yield* planApp(app, config, {
+          now: NOW,
+          repo: "alice/forge",
+          force,
+        }).pipe(Effect.provide(world(manifest)));
+
+        assert.deepStrictEqual(plan.candidates, []);
+
+        assert.deepStrictEqual(plan.decision, {
+          build: false,
+          reason: "the newest supported version, 21.16.256, is older than the published 21.20.100",
+        });
+      }
     }),
   );
 });

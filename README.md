@@ -50,6 +50,11 @@ Publishing rechecks inputs and skips unchanged apps, even in a forced workflow r
 unchanged APK locally without publishing, use `mise run build <app>`. An unreadable latest release
 manifest fails the check rather than being treated as a new app.
 
+When no source can supply the newest supported version, the build takes the next older supported one,
+down to the version of the app's latest release and never below it, and names the release after the
+version it built. If that build is already published or nothing can be downloaded, the run publishes
+nothing and shows a warning instead of failing. A pinned `version` is built as is.
+
 ## Known limits
 
 - Stock APKs come from the vendor's GitHub releases when it publishes them there (Brave), then from

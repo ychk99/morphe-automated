@@ -3,7 +3,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { loadConfig } from "../config/load.ts";
 import { buildApp } from "../pipeline/build.ts";
 import { planApp } from "../pipeline/plan.ts";
-import { configDirectory, repository } from "./common.ts";
+import { annotate, configDirectory, repository } from "./common.ts";
 
 export const build = Command.make(
   "build",
@@ -42,7 +42,7 @@ export const build = Command.make(
       return;
     }
 
-    const output = yield* buildApp(plan, {
+    const result = yield* buildApp(plan, {
       config: loaded,
       configRoot: config,
       workRoot: workDir,
@@ -50,6 +50,25 @@ export const build = Command.make(
       repo,
     });
 
-    yield* Console.log(`\nBuilt ${output}`);
+    const outcome =
+      result.output === undefined
+        ? `kept the published ${result.appVersion}`
+        : `built ${result.appVersion}`;
+
+    if (result.unavailable.length > 0) {
+      yield* annotate(
+        "warning",
+        app,
+        `${outcome}; not downloadable: ${result.unavailable.join("; ")}`,
+      );
+    }
+
+    if (result.output === undefined) {
+      yield* Console.log(`${app}: ${outcome}, nothing new to publish`);
+
+      return;
+    }
+
+    yield* Console.log(`\nBuilt ${result.output}`);
   }),
 ).pipe(Command.withDescription("Build one app; with --publish, skip unchanged inputs"));

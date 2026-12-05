@@ -2,7 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import type { SourceConfig } from "../src/config/schema.ts";
 import type { Release } from "../src/domain/github.ts";
-import { chooseAppVersion } from "../src/plan/target.ts";
+import type { PackageInfo } from "../src/domain/patches.ts";
+import { candidateVersions, chooseAppVersion } from "../src/plan/target.ts";
 import { GitHub } from "../src/services/GitHub.ts";
 import { packageTargets, resolveBundle } from "../src/services/patch-sources.ts";
 
@@ -303,4 +304,45 @@ describe("chooseAppVersion", () => {
       assert.strictEqual(error._tag, "NoCompatibleVersion");
     }),
   );
+});
+
+describe("candidateVersions", () => {
+  const info: PackageInfo = {
+    packageName: "com.example",
+    apkFileType: "APK_REQUIRED",
+    signatures: [],
+    versions: [
+      { version: "9.30.53", experimental: false },
+      { version: "9.47.52", experimental: true },
+      { version: "9.35.54", experimental: false },
+      { version: "9.15.51", experimental: false },
+    ],
+  };
+
+  const stable = { pin: undefined, allowExperimental: false };
+
+  it("lists the supported versions newest first, experimental ones only when allowed", () => {
+    assert.deepStrictEqual(candidateVersions(info, stable, undefined), [
+      "9.35.54",
+      "9.30.53",
+      "9.15.51",
+    ]);
+
+    assert.deepStrictEqual(
+      candidateVersions(info, { ...stable, allowExperimental: true }, undefined),
+      ["9.47.52", "9.35.54", "9.30.53", "9.15.51"],
+    );
+  });
+
+  it("goes down to the published version but never below it", () => {
+    assert.deepStrictEqual(candidateVersions(info, stable, "9.30.53"), ["9.35.54", "9.30.53"]);
+    assert.deepStrictEqual(candidateVersions(info, stable, "9.31.0"), ["9.35.54"]);
+    assert.deepStrictEqual(candidateVersions(info, stable, "9.36.0"), []);
+  });
+
+  it("a pin wins, even below the published version", () => {
+    assert.deepStrictEqual(candidateVersions(info, { ...stable, pin: "9.15.51" }, "9.30.53"), [
+      "9.15.51",
+    ]);
+  });
 });

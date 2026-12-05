@@ -2,13 +2,14 @@ import { Effect, FileSystem, Path } from "effect";
 import { APKMIRROR_WEB_OPTIONS, apkMirrorSource } from "../apk/apkmirror.ts";
 import { apkPureSource } from "../apk/apkpure.ts";
 import { githubSource } from "../apk/github.ts";
-import { fetchApk } from "../apk/source.ts";
+import { fetchNewestApk } from "../apk/source.ts";
 import { uptodownSource } from "../apk/uptodown.ts";
 import { verifyStockApk } from "../apk/verify.ts";
 import type { LoadedConfig } from "../config/load.ts";
-import { PatchError, VerificationError } from "../domain/errors.ts";
-import type { BuildManifest } from "../domain/manifest.ts";
+import { ApkNotFound, PatchError, VerificationError } from "../domain/errors.ts";
+import type { BuildManifest, FingerprintInputs } from "../domain/manifest.ts";
 import { runPatch } from "../patch/morphe.ts";
+import { fingerprint } from "../plan/fingerprint.ts";
 import { publishRelease } from "../release/publish.ts";
 import { apkAssetName } from "../release/naming.ts";
 import { fetchVerified } from "../services/artifacts.ts";
@@ -31,17 +32,97 @@ export interface BuildOptions {
   readonly repo: string | undefined;
 }
 
+/** What a build ended with. */
+export interface BuildResult {
+  /** The patched APK; undefined when there was nothing new to build. */
+  readonly output: string | undefined;
+  /** The app version built, or the published one kept. */
+  readonly appVersion: string;
+  /** Newer supported versions no source could supply, one message each, newest first. */
+  readonly unavailable: ReadonlyArray<string>;
+}
+
 const BROWSER_UA = APKMIRROR_WEB_OPTIONS.headers["user-agent"];
 
-/** Download every input, patch, sign, and (optionally) publish. Returns the path of the patched APK. */
+/**
+ * Download every input, patch, sign, and (optionally) publish. The stock APK is the newest of the
+ * plan's candidate versions a source can supply; the build is named after that version. Returns
+ * without building when the search reaches the version already published with the same inputs, or
+ * when no candidate can be downloaded but a published build can be kept.
+ */
 export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options: BuildOptions) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { app } = plan;
   const directory = path.join(options.workRoot, app.slug);
   yield* fs.makeDirectory(directory, { recursive: true });
-  yield* fs.makeDirectory(path.join(options.workRoot, "cli"), { recursive: true });
 
+  const github = yield* GitHub;
+  const web = yield* Web;
+  // APKMirror refuses Bun's TLS fingerprint on download pages but accepts curl.
+  const mirror = yield* CurlWeb;
+  const uptodown = withHeaders(web, { "user-agent": BROWSER_UA });
+  const inputsFor = (appVersion: string): FingerprintInputs => ({ ...plan.inputs, appVersion });
+
+  // APKPure before APKMirror: Cloudflare challenges APKMirror's release and variant pages from
+  // GitHub's runners (since December 2026) and trawl cannot pass it; APKPure's app API answers there.
+  const search = yield* fetchNewestApk(
+    [
+      githubSource(github, web),
+      apkPureSource(web, fs),
+      apkMirrorSource(mirror),
+      uptodownSource(uptodown),
+    ],
+    {
+      packageName: app.config.package,
+      arch: app.config.arch,
+      apkFileType: plan.apkFileType,
+      download: app.config.download,
+      destination: path.join(directory, "stock"),
+    },
+    plan.candidates,
+    // Publishing skips the build the newest release already holds, so the search can stop there.
+    (version) =>
+      options.publish &&
+      plan.previous !== undefined &&
+      fingerprint(plan.previous) === fingerprint(inputsFor(version)),
+  );
+
+  if (search.found === undefined) {
+    // A pinned version or a first build has no published build to fall back on: an error, as before.
+    const kept =
+      search.stoppedAt ??
+      (app.config.version === undefined ? plan.previous?.appVersion : undefined);
+
+    if (kept === undefined) {
+      return yield* new ApkNotFound({ source: "all", message: search.unavailable.join("; ") });
+    }
+
+    return {
+      output: undefined,
+      appVersion: kept,
+      unavailable: search.unavailable,
+    } satisfies BuildResult;
+  }
+
+  const { version, file: stock } = search.found;
+  const inputs = inputsFor(version);
+
+  yield* Effect.logInfo(
+    `[${app.slug}] got ${version} as ${stock.kind} from ${stock.source} (${stock.size} bytes)`,
+  );
+
+  const verification = yield* verifyStockApk(stock, plan.expectedSignatures);
+
+  if (verification.verified) {
+    yield* Effect.logInfo(`[${app.slug}] stock APK signed by ${verification.certSha256}: verified`);
+  } else {
+    yield* Effect.logWarning(
+      `[${app.slug}] stock APK signed by ${verification.certSha256}, but no known fingerprint to compare it with. Add it to expected_signatures to enforce it.`,
+    );
+  }
+
+  yield* fs.makeDirectory(path.join(options.workRoot, "cli"), { recursive: true });
   yield* Effect.logInfo(`[${app.slug}] downloading Morphe CLI ${plan.cli.version}`);
   const cliJar = path.join(options.workRoot, "cli", plan.cli.assetName);
   yield* fetchVerified(plan.cli.assetUrl, cliJar, plan.cli.sha256);
@@ -64,52 +145,12 @@ export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options:
       }
 
       const signature = `${file}.asc`;
-      yield* (yield* Web).download(bundle.signatureUrl, signature);
+      yield* web.download(bundle.signatureUrl, signature);
       yield* gpgVerify(file, signature, path.join(options.configRoot, key));
       yield* Effect.logInfo(`[${app.slug}] ${bundle.source} signature verified`);
     }
 
     bundles.push(file);
-  }
-
-  const github = yield* GitHub;
-  const web = yield* Web;
-  // APKMirror refuses Bun's TLS fingerprint on download pages but accepts curl.
-  const mirror = yield* CurlWeb;
-  const uptodown = withHeaders(web, { "user-agent": BROWSER_UA });
-  yield* Effect.logInfo(`[${app.slug}] fetching ${app.config.package} ${plan.inputs.appVersion}`);
-
-  // APKPure before APKMirror: Cloudflare challenges APKMirror's release and variant pages from
-  // GitHub's runners (since December 2026) and trawl cannot pass it; APKPure's app API answers there.
-  const stock = yield* fetchApk(
-    [
-      githubSource(github, web),
-      apkPureSource(web, fs),
-      apkMirrorSource(mirror),
-      uptodownSource(uptodown),
-    ],
-    {
-      packageName: app.config.package,
-      version: plan.inputs.appVersion,
-      arch: app.config.arch,
-      apkFileType: plan.apkFileType,
-      download: app.config.download,
-      destination: path.join(directory, "stock"),
-    },
-  );
-
-  yield* Effect.logInfo(
-    `[${app.slug}] got ${stock.kind} from ${stock.source} (${stock.size} bytes)`,
-  );
-
-  const verification = yield* verifyStockApk(stock, plan.expectedSignatures);
-
-  if (verification.verified) {
-    yield* Effect.logInfo(`[${app.slug}] stock APK signed by ${verification.certSha256}: verified`);
-  } else {
-    yield* Effect.logWarning(
-      `[${app.slug}] stock APK signed by ${verification.certSha256}, but no known fingerprint to compare it with. Add it to expected_signatures to enforce it.`,
-    );
   }
 
   const output = path.join(directory, "patched.apk");
@@ -139,8 +180,8 @@ export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options:
 
     const manifest: BuildManifest = {
       schema: 1,
-      fingerprint: plan.fingerprint,
-      inputs: plan.inputs,
+      fingerprint: fingerprint(inputs),
+      inputs,
       builtAt: new Date().toISOString(),
       apk: {
         name: apkAssetName(app.slug, app.config.arch),
@@ -154,8 +195,8 @@ export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options:
       identity: {
         slug: app.slug,
         name: app.config.name,
-        inputs: plan.inputs,
-        fingerprint: plan.fingerprint,
+        inputs,
+        fingerprint: manifest.fingerprint,
       },
       apkPath: output,
       manifest,
@@ -165,5 +206,5 @@ export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options:
     });
   }
 
-  return output;
+  return { output, appVersion: version, unavailable: search.unavailable } satisfies BuildResult;
 });

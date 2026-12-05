@@ -15,10 +15,16 @@ interface ErrorItem {
   readonly message: string;
 }
 
+/** The older versions a build tries when the newest cannot be downloaded. */
+const fallbacks = (plan: AppPlan) =>
+  plan.decision.build && plan.candidates.length > 1
+    ? `; else ${plan.candidates.slice(1).join(", ")}`
+    : "";
+
 const describe = (plan: AppPlan) =>
   `${plan.app.slug}: ${plan.decision.build ? "BUILD" : "ok   "} ${plan.inputs.appVersion} + ${plan.bundles
     .map((b) => `${b.source} ${b.tag}`)
-    .join(", ")} (${plan.decision.reason})`;
+    .join(", ")} (${plan.decision.reason}${fallbacks(plan)})`;
 
 export const check = Command.make(
   "check",
@@ -69,6 +75,11 @@ export const check = Command.make(
       }
 
       yield* Console.log(describe(result.success));
+
+      // No supported version at or above the published one: nothing to build, but worth seeing.
+      if (result.success.candidates.length === 0) {
+        yield* annotate("warning", candidate.slug, result.success.decision.reason);
+      }
 
       if (result.success.decision.build) {
         toBuild.push({
