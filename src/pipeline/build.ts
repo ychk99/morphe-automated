@@ -1,6 +1,7 @@
 import { Effect, FileSystem, Path } from "effect";
 import { APKMIRROR_WEB_OPTIONS, apkMirrorSource } from "../apk/apkmirror.ts";
 import { apkPureSource } from "../apk/apkpure.ts";
+import { archiveSource } from "../apk/archive.ts";
 import { githubSource } from "../apk/github.ts";
 import { fetchNewestApk } from "../apk/source.ts";
 import { uptodownSource } from "../apk/uptodown.ts";
@@ -64,12 +65,13 @@ export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options:
   const uptodown = withHeaders(web, { "user-agent": BROWSER_UA });
   const inputsFor = (appVersion: string): FingerprintInputs => ({ ...plan.inputs, appVersion });
 
-  // APKPure before APKMirror: Cloudflare challenges APKMirror's release and variant pages from
-  // GitHub's runners (since December 2026) and trawl cannot pass it; APKPure's app API answers there.
+  // APKPure and the Internet Archive mirror before APKMirror: since December 2026 APKMirror's
+  // download links answer GitHub's runners with 403, even through trawl; both others answer there.
   const search = yield* fetchNewestApk(
     [
       githubSource(github, web),
       apkPureSource(web, fs),
+      archiveSource(web, fs),
       apkMirrorSource(mirror),
       uptodownSource(uptodown),
     ],

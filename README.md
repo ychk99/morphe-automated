@@ -61,11 +61,14 @@ nothing and shows a warning instead of failing. A pinned `version` is built as i
 ## Known limits
 
 - Stock APKs come from the vendor's GitHub releases when it publishes them there (Brave), then from
-  APKPure (the version list its own app reads; plain APKs only), then from APKMirror. Uptodown is a dead
-  fallback: those app pages now return 410.
-- CI fetches APKMirror through trawl, because GitHub's own IPs are blocked. Since December 2026 its release
-  and variant pages are challenged from the runners even through trawl, so CI can only build a version
-  that APKPure lists.
+  APKPure (the version list its own app reads; plain APKs only), then from j-hc's stock APK mirror on the
+  Internet Archive (`jhc-apks`, which holds the YouTube and YouTube Music versions the Morphe patches
+  target; plain APKs only, and only when the manifest inside names the package and version of the file
+  name), then from APKMirror. Uptodown rarely helps: its page lists only the latest 20 versions, and its
+  downloads need an interactive captcha.
+- CI fetches APKMirror through trawl, because GitHub's own IPs are blocked. Since December 2026 its pages
+  load through trawl but its download links answer the runners with 403, so CI can only build a version
+  that APKPure or the Internet Archive mirror has.
 
 ## Legal
 
