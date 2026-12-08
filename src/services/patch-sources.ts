@@ -17,6 +17,8 @@ export interface ResolvedAsset {
   readonly signatureUrl: string | undefined;
   /** Tag of the next newer stable release, if any. Some repos record a release's metadata one release late. */
   readonly successorTag: string | undefined;
+  /** When the release was published, in milliseconds since the epoch. */
+  readonly publishedAt: number;
 }
 
 export interface ResolvedBundle extends ResolvedAsset {
@@ -79,6 +81,7 @@ export const resolveReleaseAsset = Effect.fn("resolveReleaseAsset")(function* (
     sha256: asset.digest.slice("sha256:".length).toLowerCase(),
     signatureUrl: signature?.browser_download_url,
     successorTag: successor?.tag_name,
+    publishedAt: publishedAt(chosen),
   } satisfies ResolvedAsset;
 });
 

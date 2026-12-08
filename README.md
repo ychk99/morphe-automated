@@ -56,7 +56,10 @@ the Android SDK build-tools and `ANDROID_HOME` (GitHub's Ubuntu runners have bot
 When no source can supply the newest supported version, the build takes the next older supported one,
 down to the version of the app's latest release and never below it, and names the release after the
 version it built. If that build is already published or nothing can be downloaded, the run publishes
-nothing and shows a warning instead of failing. A pinned `version` is built as is.
+nothing and shows a warning. Once the patch release that supports the newest version has been out for
+48 hours and still no source has that version, the build fails instead, after publishing any older
+version it could build, so the daily run is red until a source has it. A pinned `version` is built as
+is.
 
 ## Known limits
 

@@ -3,6 +3,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { loadConfig } from "../config/load.ts";
 import { buildApp } from "../pipeline/build.ts";
 import { planApp } from "../pipeline/plan.ts";
+import { outOfReach } from "../plan/target.ts";
 import { annotate, configDirectory, repository } from "./common.ts";
 
 export const build = Command.make(
@@ -55,20 +56,31 @@ export const build = Command.make(
         ? `kept the published ${result.appVersion}`
         : `built ${result.appVersion}`;
 
-    if (result.unavailable.length > 0) {
-      yield* annotate(
-        "warning",
-        app,
-        `${outcome}; not downloadable: ${result.unavailable.join("; ")}`,
-      );
+    // The newest version was not downloadable (the search tries it first): a warning while a
+    // source may still get it, a failed run after that.
+    const release = plan.bundles[0];
+
+    const overdue =
+      result.unavailable.length === 0 || release === undefined
+        ? undefined
+        : outOfReach(plan.inputs.appVersion, release, Date.now());
+
+    const missing = `${outcome}; not downloadable: ${result.unavailable.join("; ")}`;
+
+    if (overdue !== undefined) {
+      yield* annotate("error", app, `${overdue}. ${missing}`);
+    } else if (result.unavailable.length > 0) {
+      yield* annotate("warning", app, missing);
     }
 
-    if (result.output === undefined) {
-      yield* Console.log(`${app}: ${outcome}, nothing new to publish`);
+    yield* Console.log(
+      result.output === undefined
+        ? `${app}: ${outcome}, nothing new to publish`
+        : `\nBuilt ${result.output}`,
+    );
 
-      return;
+    if (overdue !== undefined) {
+      return yield* Effect.fail(new Error(`${app}: ${overdue}`));
     }
-
-    yield* Console.log(`\nBuilt ${result.output}`);
   }),
 ).pipe(Command.withDescription("Build one app; with --publish, skip unchanged inputs"));

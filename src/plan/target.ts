@@ -62,3 +62,32 @@ export const candidateVersions = (
     )
     .toSorted((a, b) => compareVersions(b, a));
 };
+
+/** How long the newest supported version may be out of reach before a build fails: two daily runs. */
+export const OUT_OF_REACH_HOURS = 48;
+
+/** The patch release whose list of supported versions the build follows. */
+export interface SupportingRelease {
+  readonly source: string;
+  readonly tag: string;
+  /** Milliseconds since the epoch. */
+  readonly publishedAt: number;
+}
+
+/**
+ * Why a build fails when no source could supply `newest`, the newest supported version, even if it
+ * kept or published an older one: `release`, the patch release the build follows, came out more
+ * than OUT_OF_REACH_HOURS before `now`. Undefined during those first hours, while a source may
+ * still get it.
+ */
+export const outOfReach = (
+  newest: string,
+  release: SupportingRelease,
+  now: number,
+): string | undefined => {
+  const hours = Math.floor((now - release.publishedAt) / 3_600_000);
+
+  return hours >= OUT_OF_REACH_HOURS
+    ? `${newest}, the newest version ${release.source} ${release.tag} supports, is still not downloadable ${hours} hours after that release`
+    : undefined;
+};

@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect";
 import type { SourceConfig } from "../src/config/schema.ts";
 import type { Release } from "../src/domain/github.ts";
 import type { PackageInfo } from "../src/domain/patches.ts";
-import { candidateVersions, chooseAppVersion } from "../src/plan/target.ts";
+import { candidateVersions, chooseAppVersion, outOfReach } from "../src/plan/target.ts";
 import { GitHub } from "../src/services/GitHub.ts";
 import { packageTargets, resolveBundle } from "../src/services/patch-sources.ts";
 
@@ -75,6 +75,7 @@ describe("resolveBundle", () => {
       assert.strictEqual(bundle.tag, "v3.50.0");
       assert.strictEqual(bundle.sha256, "ab".repeat(32));
       assert.strictEqual(bundle.successorTag, "v3.51.0");
+      assert.strictEqual(bundle.publishedAt, Date.parse("2026-10-04T05:24:00Z"));
     }),
   );
 
@@ -113,6 +114,7 @@ describe("packageTargets", () => {
     sha256: "",
     signatureUrl: undefined,
     successorTag: undefined,
+    publishedAt: 0,
   };
 
   it.effect("reads versions and signatures from patches-list.json at the tag", () =>
@@ -344,5 +346,28 @@ describe("candidateVersions", () => {
     assert.deepStrictEqual(candidateVersions(info, { ...stable, pin: "9.15.51" }, "9.30.53"), [
       "9.15.51",
     ]);
+  });
+});
+
+describe("outOfReach", () => {
+  const release = { source: "morphe", tag: "v2.5.0", publishedAt: now - 50 * HOUR };
+
+  it("fails a build 48 hours after the patch release", () => {
+    assert.strictEqual(
+      outOfReach("21.35.448", release, now),
+      "21.35.448, the newest version morphe v2.5.0 supports, is still not downloadable 50 hours after that release",
+    );
+
+    assert.isDefined(outOfReach("21.35.448", { ...release, publishedAt: now - 48 * HOUR }, now));
+  });
+
+  it("lets it pass with a warning during the first 48 hours", () => {
+    assert.isUndefined(
+      outOfReach("21.35.448", { ...release, publishedAt: now - 47.9 * HOUR }, now),
+    );
+  });
+
+  it("lets it pass when the release has no publication time", () => {
+    assert.isUndefined(outOfReach("21.35.448", { ...release, publishedAt: Number.NaN }, now));
   });
 });
