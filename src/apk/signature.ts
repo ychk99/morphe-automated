@@ -57,6 +57,45 @@ export const nativeAbis = (apk: Uint8Array): ReadonlyArray<string> => {
   return [...abis];
 };
 
+/** The uncompressed contents of the entry called `name`, such as `AndroidManifest.xml`; undefined when there is none. */
+export const zipEntry = (archive: Uint8Array, name: string): Uint8Array | undefined => {
+  const view = viewOf(archive);
+  const zip = readEndOfCentralDirectory(view);
+  const decoder = new TextDecoder();
+
+  let cursor = zip.centralDirectoryOffset;
+  const end = zip.centralDirectoryOffset + zip.centralDirectorySize;
+
+  while (cursor + 46 <= end && u32(view, cursor) === 0x02014b50) {
+    const nameLength = u16(view, cursor + 28);
+    const entryName = decoder.decode(archive.subarray(cursor + 46, cursor + 46 + nameLength));
+
+    if (entryName === name) {
+      const method = u16(view, cursor + 10);
+      const localOffset = u32(view, cursor + 42);
+
+      if (u32(view, localOffset) !== 0x04034b50) {
+        throw fail(`${JSON.stringify(name)} has no local header`);
+      }
+
+      const dataStart =
+        localOffset + 30 + u16(view, localOffset + 26) + u16(view, localOffset + 28);
+
+      const data = archive.subarray(dataStart, dataStart + u32(view, cursor + 20));
+
+      if (method === 0) return data;
+
+      if (method === 8) return new Uint8Array(inflateRawSync(data));
+
+      throw fail(`${JSON.stringify(name)} uses unsupported ZIP method ${method}`);
+    }
+
+    cursor += 46 + nameLength + u16(view, cursor + 30) + u16(view, cursor + 32);
+  }
+
+  return undefined;
+};
+
 export interface BundleApk {
   /** Its name inside the bundle: `base.apk`, `split_config.arm64_v8a.apk`, `config.fr.apk`... */
   readonly name: string;
