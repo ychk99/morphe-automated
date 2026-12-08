@@ -37,8 +37,11 @@ const apk = (version: string, libraries: ReadonlyArray<string>, apkPackage = pac
 
 const zipHead = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
 
+/** Google's certificate for YouTube, as Morphe's patch list gives it. */
+const signatures = ["5aad2bee6db95d17e05a08d7d1e64c10a1511879154483916b6ae6c7fd9cb0c6"];
+
 /** A fake client and file system: the file list and the APK every download "writes". */
-const setup = (files: Schema.Json, file: Uint8Array, head = zipHead) => {
+const setup = (files: Schema.Json, file: Uint8Array, head = zipHead, known = signatures) => {
   const downloads: string[] = [];
 
   const web: WebClient = {
@@ -57,7 +60,7 @@ const setup = (files: Schema.Json, file: Uint8Array, head = zipHead) => {
 
   const fs = FileSystem.makeNoop({ readFile: () => Effect.succeed(file) });
 
-  return { source: archiveSource(web, fs), downloads };
+  return { source: archiveSource(web, fs, known), downloads };
 };
 
 describe("mirrorPaths", () => {
@@ -106,6 +109,23 @@ describe("archiveSource", () => {
       assert.deepStrictEqual(downloads, [
         `https://archive.org/download/jhc-apks/${path("arm64-v8a")}`,
       ]);
+    }),
+  );
+
+  it.effect("is not used for an app whose publisher's certificate is unknown", () =>
+    Effect.gen(function* () {
+      const { source, downloads } = setup(
+        listing(universal),
+        apk("21.35.448", ["arm64-v8a"]),
+        zipHead,
+        [],
+      );
+
+      const error = yield* Effect.flip(source.fetch(request));
+
+      assert.strictEqual(error._tag, "ApkNotFound");
+      assert.include(error.message, "no known signing certificate");
+      assert.deepStrictEqual(downloads, []);
     }),
   );
 
@@ -159,7 +179,7 @@ describe("archiveSource", () => {
       };
 
       const fs = FileSystem.makeNoop({});
-      const unreachable = yield* Effect.flip(archiveSource(down, fs).fetch(request));
+      const unreachable = yield* Effect.flip(archiveSource(down, fs, signatures).fetch(request));
 
       assert.strictEqual(unreachable._tag, "SourceBlocked");
       assert.include(unreachable.message, "HTTP 503");

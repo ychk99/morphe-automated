@@ -71,7 +71,7 @@ export const buildApp = Effect.fn("buildApp")(function* (plan: AppPlan, options:
     [
       githubSource(github, web),
       apkPureSource(web, fs),
-      archiveSource(web, fs),
+      archiveSource(web, fs, plan.expectedSignatures),
       apkMirrorSource(mirror),
       uptodownSource(uptodown),
     ],

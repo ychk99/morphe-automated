@@ -50,11 +50,20 @@ const fromWeb = (error: WebError) =>
 /**
  * The Internet Archive mirror. Only plain APKs are taken, and only when the manifest inside names the
  * package and version the file name promises: anyone can upload there, and a genuine APK of another
- * version would pass the signature check. The caller still checks the signing certificate, as for
- * every source.
+ * version would pass the signature check. The caller still checks the signing certificate against
+ * `signatures`, the original publisher's, as for every source; with none known the mirror is not
+ * used at all, since nothing could then vouch for its files.
  */
-export const archiveSource = (web: WebClient, fs: FileSystem.FileSystem): ApkSource => {
+export const archiveSource = (
+  web: WebClient,
+  fs: FileSystem.FileSystem,
+  signatures: ReadonlyArray<string>,
+): ApkSource => {
   const fetch = Effect.fn("archive.fetch")(function* (request: ApkRequest) {
+    if (signatures.length === 0) {
+      return yield* notFound("not used: no known signing certificate to check its files against");
+    }
+
     const listing = yield* web.json(FILES_URL).pipe(
       Effect.mapError(fromWeb),
       Effect.flatMap((json) =>
