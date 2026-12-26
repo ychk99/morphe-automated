@@ -26,3 +26,6 @@ export const Release = Schema.Struct({
 export type Release = typeof Release.Type;
 
 export const Releases = Schema.Array(Release);
+
+/** Entries of the commits listing. Only the field we rely on. */
+export const Commits = Schema.Array(Schema.Struct({ sha: Schema.String }));

@@ -113,6 +113,38 @@ const decodeJson = <S extends Schema.Constraint & { readonly DecodingServices: n
   );
 
 /**
+ * The `patches-list.json` that describes exactly this release.
+ * Most sources commit it with the release, so its tag has it. MorpheApp/morphe-patches commits it
+ * right after the release since v2.8.0: the tag then holds the list of the release before, and the
+ * right one is the first later version of the file on `main` that names this release.
+ */
+const releasePatchesList = Effect.fn("releasePatchesList")(function* (bundle: ResolvedBundle) {
+  const github = yield* GitHub;
+  const path = "patches-list.json";
+
+  const listAt = Effect.fnUntraced(function* (ref: string) {
+    const text = yield* github.rawFile(bundle.repo, ref, path);
+
+    return yield* decodeJson(`${bundle.repo}@${ref} ${path}`, PatchesList, text);
+  });
+
+  const tagged = yield* listAt(bundle.tag);
+  const isForRelease = (version: string) => stripV(version) === stripV(bundle.tag);
+
+  if (tagged.version === undefined || isForRelease(tagged.version)) return tagged;
+
+  for (const commit of yield* github.fileChanges(bundle.repo, path, bundle.publishedAt)) {
+    const list = yield* listAt(commit);
+
+    if (list.version !== undefined && isForRelease(list.version)) return list;
+  }
+
+  return yield* new GitHubError({
+    message: `${bundle.repo}: ${path} at ${bundle.tag} is for ${tagged.version}, and no later one on main is for ${bundle.tag}`,
+  });
+});
+
+/**
  * What the bundle supports for one package, according to the source's `versions` strategy.
  * Returns undefined when the bundle does not patch that package at all.
  */
@@ -124,21 +156,7 @@ export const packageTargets = Effect.fn("packageTargets")(function* (
   const github = yield* GitHub;
 
   if (source.versions === "patches-list") {
-    const text = yield* github.rawFile(bundle.repo, bundle.tag, "patches-list.json");
-
-    const list = yield* decodeJson(
-      `${bundle.repo}@${bundle.tag} patches-list.json`,
-      PatchesList,
-      text,
-    );
-
-    if (list.version !== undefined && stripV(list.version) !== stripV(bundle.tag)) {
-      return yield* new GitHubError({
-        message: `${bundle.repo}: patches-list.json is for ${list.version}, expected ${bundle.tag}`,
-      });
-    }
-
-    return packageInfo(list, packageName);
+    return packageInfo(yield* releasePatchesList(bundle), packageName);
   }
 
   // `bundle` strategy: patches-bundle.json describes this release from the successor's tag (or main).

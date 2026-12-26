@@ -110,6 +110,7 @@ const world = (previous: BuildManifest | undefined, patchesTag = "v1.45.0", list
           ),
         releaseByTag: () => Effect.die("unused"),
         rawFile: () => Effect.succeed(list.replace('"1.45.0"', `"${patchesTag.slice(1)}"`)),
+        fileChanges: () => Effect.die("unused"),
         assetJson: () =>
           previous === undefined
             ? Effect.die(new Error("no previous build"))

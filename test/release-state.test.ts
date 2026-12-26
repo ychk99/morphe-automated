@@ -91,6 +91,7 @@ describe("previousBuild", () => {
         releases: () => Effect.succeed(list),
         releaseByTag: () => Effect.die("unused"),
         rawFile: () => Effect.die("unused"),
+        fileChanges: () => Effect.die("unused"),
         assetJson: (repo, assetId) =>
           manifest === undefined || assetId !== 1
             ? Effect.die(new Error(`unexpected asset read ${repo} ${assetId}`))
@@ -150,6 +151,7 @@ describe("previousBuild", () => {
           releases: () => Effect.succeed(releases),
           releaseByTag: () => Effect.die("unused"),
           rawFile: () => Effect.die("unused"),
+          fileChanges: () => Effect.die("unused"),
           assetJson: () => Effect.fail(failure),
         }),
       );
@@ -223,6 +225,7 @@ describe("publishing", () => {
             releases: () => Effect.succeed(releases),
             releaseByTag: () => Effect.die("unused"),
             rawFile: () => Effect.die("unused"),
+            fileChanges: () => Effect.die("unused"),
             assetJson: () =>
               Effect.succeed({ ...manifest, inputs: { ...inputs, configHash: "old" } }),
           }),
@@ -261,6 +264,7 @@ describe("publishing", () => {
             releases: () => Effect.succeed(releases),
             releaseByTag: () => Effect.die("unused"),
             rawFile: () => Effect.die("unused"),
+            fileChanges: () => Effect.die("unused"),
             assetJson: () => Effect.succeed(manifest),
           }),
         ),

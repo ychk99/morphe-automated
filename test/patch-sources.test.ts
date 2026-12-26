@@ -35,7 +35,11 @@ const release = (
   ],
 });
 
-const fakeGitHub = (releases: ReadonlyArray<Release>, files: Record<string, string>) =>
+const fakeGitHub = (
+  releases: ReadonlyArray<Release>,
+  files: Record<string, string>,
+  changes: Record<string, ReadonlyArray<string>> = {},
+) =>
   Layer.succeed(
     GitHub,
     GitHub.of({
@@ -47,6 +51,13 @@ const fakeGitHub = (releases: ReadonlyArray<Release>, files: Record<string, stri
         return body === undefined
           ? Effect.die(new Error(`unexpected fetch ${repo}@${ref}:${path}`))
           : Effect.succeed(body);
+      },
+      fileChanges: (repo, path, since) => {
+        const commits = changes[`${repo}:${path} since ${new Date(since).toISOString()}`];
+
+        return commits === undefined
+          ? Effect.die(new Error(`unexpected history of ${repo}:${path}`))
+          : Effect.succeed(commits);
       },
       assetJson: () => Effect.die("unused"),
     }),
@@ -239,6 +250,89 @@ describe("packageTargets", () => {
       assert.strictEqual(chosen, "47.1.3");
     }),
   );
+
+  describe("when the tag still holds the list of the release before", () => {
+    const listFor = (version: string, target: string) =>
+      JSON.stringify({
+        version,
+        patches: [
+          {
+            name: "p",
+            compatiblePackages: [{ packageName: "com.example", targets: [{ version: target }] }],
+          },
+        ],
+      });
+
+    const lagging = {
+      ...bundle,
+      tag: "v2.8.0",
+      publishedAt: Date.parse("2026-12-25T12:28:12Z"),
+    };
+
+    const history = "o/r:patches-list.json since 2026-12-25T12:28:12.000Z";
+
+    it.effect("reads the list committed right after the release", () =>
+      Effect.gen(function* () {
+        const info = yield* packageTargets(lagging, source(), "com.example").pipe(
+          Effect.provide(
+            fakeGitHub(
+              [],
+              {
+                "o/r@v2.8.0:patches-list.json": listFor("2.8.0-dev.7", "1.0.0"),
+                "o/r@c1:patches-list.json": listFor("2.8.0", "2.0.0"),
+              },
+              // A newer release is out but still in its cooldown: its list is not the one to use.
+              { [history]: ["c1", "c2"] },
+            ),
+          ),
+        );
+
+        assert.deepStrictEqual(info?.versions, [{ version: "2.0.0", experimental: false }]);
+      }),
+    );
+
+    it.effect("skips later lists that are for another release", () =>
+      Effect.gen(function* () {
+        const info = yield* packageTargets(lagging, source(), "com.example").pipe(
+          Effect.provide(
+            fakeGitHub(
+              [],
+              {
+                "o/r@v2.8.0:patches-list.json": listFor("2.8.0-dev.7", "1.0.0"),
+                "o/r@c1:patches-list.json": listFor("2.8.1-dev.1", "3.0.0"),
+                "o/r@c2:patches-list.json": listFor("2.8.0", "2.0.0"),
+              },
+              { [history]: ["c1", "c2"] },
+            ),
+          ),
+        );
+
+        assert.deepStrictEqual(info?.versions, [{ version: "2.0.0", experimental: false }]);
+      }),
+    );
+
+    it.effect("fails when no later list is for the release", () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          packageTargets(lagging, source(), "com.example").pipe(
+            Effect.provide(
+              fakeGitHub(
+                [],
+                {
+                  "o/r@v2.8.0:patches-list.json": listFor("2.8.0-dev.7", "1.0.0"),
+                  "o/r@c1:patches-list.json": listFor("2.9.0", "3.0.0"),
+                },
+                { [history]: ["c1"] },
+              ),
+            ),
+          ),
+        );
+
+        assert.strictEqual(error._tag, "GitHubError");
+        assert.include(error.message, "2.8.0-dev.7");
+      }),
+    );
+  });
 
   it.effect("reads the lagging patches-bundle.json from the successor's tag", () =>
     Effect.gen(function* () {

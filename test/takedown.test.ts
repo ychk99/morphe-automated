@@ -51,6 +51,7 @@ describe("takedownApp", () => {
               ]),
             releaseByTag: () => Effect.die("unused"),
             rawFile: () => Effect.die("unused"),
+            fileChanges: () => Effect.die("unused"),
             assetJson: () => Effect.die("unused"),
           }),
         ),
