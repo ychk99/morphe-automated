@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { githubSource, tagCandidates } from "../src/apk/github.ts";
 import type { ApkRequest } from "../src/apk/source.ts";
 import { GitHubError } from "../src/domain/errors.ts";
 import type { Release } from "../src/domain/github.ts";
-import type { GitHubClient } from "../src/services/GitHub.ts";
-import type { WebClient } from "../src/services/Web.ts";
+import { GitHub, type GitHubClient } from "../src/services/GitHub.ts";
+import { Web, type WebClient } from "../src/services/Web.ts";
 
 const ASSET = "BraveMonoarm64.apk";
 
@@ -43,6 +43,7 @@ const fakeGitHub = (
     return Effect.succeed(byTag[`${repo}@${tag}`]);
   },
   rawFile: () => Effect.die("unused"),
+  fileChanges: () => Effect.die("unused"),
   assetJson: () => Effect.die("unused"),
 });
 
@@ -190,5 +191,35 @@ describe("githubSource", () => {
       const error = yield* Effect.flip(source.fetch({ ...request, download: {} }));
       assert.strictEqual(error._tag, "ApkNotFound");
     }),
+  );
+});
+
+describe("GitHub.fileChanges", () => {
+  const history =
+    "https://api.github.com/repos/o/r/commits?sha=main&path=patches-list.json&since=2026-12-25T12%3A28%3A12.000Z&per_page=100";
+
+  const web = Layer.succeed(
+    Web,
+    Web.of({
+      ...fakeWeb(DIGEST),
+      json: (url) =>
+        url === history
+          ? Effect.succeed([{ sha: "newer" }, { sha: "older" }])
+          : Effect.die(new Error(`unexpected request ${url}`)),
+    }),
+  );
+
+  it.effect("lists the commits on main that changed a file, oldest first", () =>
+    Effect.gen(function* () {
+      const github = yield* GitHub;
+
+      const commits = yield* github.fileChanges(
+        "o/r",
+        "patches-list.json",
+        Date.parse("2026-12-25T12:28:12Z"),
+      );
+
+      assert.deepStrictEqual(commits, ["older", "newer"]);
+    }).pipe(Effect.provide(GitHub.layer.pipe(Layer.provide(web)))),
   );
 });

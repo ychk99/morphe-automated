@@ -22,6 +22,7 @@ Finish every change with `mise run check && mise run test`.
 
 - Route APKMirror through curl (the `CurlWeb` service). Cloudflare rejects Bun's `fetch` on download pages by TLS fingerprint, whatever the headers.
 - piko-newx's `patches-bundle.json` describes the release before the one it is tagged with. Read it at the next release's tag.
+- Since v2.8.0, MorpheApp/morphe-patches commits `patches-list.json` right after a release, so its tags hold the list of the release before. The right list is the first later version of the file on `main` that names the release.
 - Obtainium tracks the release tag and runs with version detection off, because a patched APK keeps the stock `versionName`. Every distinct build needs a distinct tag, which the fingerprint suffix provides.
 - A release's previous `build-manifest.json` is the only stored state. Keep state out of git.
 - Effect's config provider snapshots env at startup, so tests that change env mid-run see the old values.

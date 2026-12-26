@@ -13,7 +13,7 @@ export const SourceConfig = Schema.Struct({
   cooldown_hours: defaulted(Schema.Number, 6),
   /**
    * Where the supported app versions come from:
-   * - `patches-list`: `patches-list.json` at the release tag (Morphe, piko)
+   * - `patches-list`: `patches-list.json` at the release tag, or committed right after it (Morphe)
    * - `bundle`: `app_version` in `patches-bundle.json` at the release tag (piko-newx)
    */
   versions: Schema.Literals(["patches-list", "bundle"]),
